@@ -1,0 +1,48 @@
+name: test
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  action:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: setup
+        uses: ./
+        with:
+          version: v0.1.0
+      - name: Sign a file
+        shell: bash
+        run: |
+          xenseal --version
+          test -x "${{ steps.setup.outputs.path }}" || test -f "${{ steps.setup.outputs.path }}"
+          echo hello > hello.txt
+          xenseal keygen --no-passphrase -d keys
+          xenseal sign -k keys/xenseal.key hello.txt
+      - name: Verify with the action (must pass)
+        uses: ./
+        with:
+          version: v0.1.0
+          verify: hello.txt
+          public-key: keys/xenseal.pub
+      - name: Tamper
+        shell: bash
+        run: echo changed > hello.txt
+      - name: Verify tampered file (must fail)
+        id: bad
+        continue-on-error: true
+        uses: ./
+        with:
+          version: v0.1.0
+          verify: hello.txt
+          public-key: keys/xenseal.pub
+      - name: Check the tampered file was rejected
+        shell: bash
+        run: test "${{ steps.bad.outcome }}" = failure

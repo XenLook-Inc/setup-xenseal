@@ -1,0 +1,69 @@
+# Copyright (c) 2026 XenLook. Licensed under MIT OR Apache-2.0.
+name: Setup XenSeal
+description: Install the XenSeal CLI (post-quantum file signatures) and optionally verify seals.
+author: XenLook
+branding:
+  icon: shield
+  color: gray-dark
+inputs:
+  version:
+    description: Release tag to install, for example v0.1.0. Default is the latest release.
+    required: false
+    default: ''
+  verify:
+    description: Files to verify, one per line. Each file needs its FILE.xenseal.json next to it. Leave empty to only install.
+    required: false
+    default: ''
+  public-key:
+    description: Path to the signer's public key (.pub). Required when verify is set.
+    required: false
+    default: ''
+outputs:
+  path:
+    description: Full path of the installed xenseal binary.
+    value: ${{ steps.install.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - name: Install xenseal (Linux, macOS)
+      if: runner.os != 'Windows'
+      id: install-unix
+      shell: bash
+      env:
+        XENSEAL_VERSION: ${{ inputs.version }}
+        XENSEAL_INSTALL_DIR: ${{ runner.temp }}/xenseal-bin
+      run: |
+        sh "$GITHUB_ACTION_PATH/install.sh"
+        echo "$XENSEAL_INSTALL_DIR" >> "$GITHUB_PATH"
+        echo "path=$XENSEAL_INSTALL_DIR/xenseal" >> "$GITHUB_OUTPUT"
+    - name: Install xenseal (Windows)
+      if: runner.os == 'Windows'
+      id: install-win
+      shell: pwsh
+      env:
+        XENSEAL_VERSION: ${{ inputs.version }}
+        XENSEAL_INSTALL_DIR: ${{ runner.temp }}\xenseal-bin
+      run: |
+        & "$env:GITHUB_ACTION_PATH\install.ps1"
+        if (-not $?) { exit 1 }
+        Add-Content -Path $env:GITHUB_PATH -Value $env:XENSEAL_INSTALL_DIR
+        Add-Content -Path $env:GITHUB_OUTPUT -Value "path=$env:XENSEAL_INSTALL_DIR\xenseal.exe"
+    - name: Output path
+      id: install
+      shell: bash
+      run: echo "path=${{ steps.install-unix.outputs.path }}${{ steps.install-win.outputs.path }}" >> "$GITHUB_OUTPUT"
+    - name: Verify seals
+      if: inputs.verify != ''
+      shell: bash
+      env:
+        FILES: ${{ inputs.verify }}
+        PUBKEY: ${{ inputs.public-key }}
+        BIN: ${{ steps.install.outputs.path }}
+      run: |
+        if [ -z "$PUBKEY" ]; then echo "::error::public-key is required when verify is set"; exit 1; fi
+        status=0
+        while IFS= read -r f; do
+          [ -z "$f" ] && continue
+          if "$BIN" verify -p "$PUBKEY" "$f"; then :; else echo "::error file=$f::XenSeal verification failed"; status=1; fi
+        done <<< "$FILES"
+        exit $status
